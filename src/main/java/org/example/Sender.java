@@ -5,6 +5,7 @@ import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.concurrent.TimeoutException;
 
 public class Sender {
@@ -14,24 +15,40 @@ public class Sender {
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost("localhost");
 
-        for (int i = 1; i <= 3; i++) {
-            int threadId = i;
-            Thread senderThread = new Thread(() -> {
-            try (Connection connection = factory.newConnection();
-                 Channel channel = connection.createChannel()) {
+        String[] nomesArquivos = {
+                "/imagens/foto.png",
+                "/imagens/foto1.png",
+                "/imagens/foto2.png"
+        };
 
-                channel.queueDeclare(QUEUE_NAME, false, false, false, null);
+        byte[][] arquivos = new byte[nomesArquivos.length][];
+        for (int i = 0; i < nomesArquivos.length; i++) {
 
-                String mensagem = "Olá, RabbitMQ! por thread " + threadId;
-
-                channel.basicPublish("", QUEUE_NAME, null, mensagem.getBytes());
-                System.out.println("Mensagem enviada: " + mensagem);
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            } catch (TimeoutException e) {
-                throw new RuntimeException(e);
+            try (InputStream in = Sender.class.getResourceAsStream(nomesArquivos[i])) {
+                if (in == null) {
+                    throw new RuntimeException("Arquivo não encontrado: " + nomesArquivos[i]);
+                }
+                arquivos[i] = in.readAllBytes();
             }
+        }
+
+        for (int i = 0; i < 3; i++) {
+            int index = i;
+            Thread senderThread = new Thread(() -> {
+                try (Connection connection = factory.newConnection();
+                     Channel channel = connection.createChannel()) {
+
+                    channel.queueDeclare(QUEUE_NAME, false, false, false, null);
+
+                    channel.basicPublish("", QUEUE_NAME, null, arquivos[index]);
+
+                    System.out.println("Arquivo enviado pela thread " + (index + 1));
+
+                } catch (IOException | TimeoutException e) {
+                    throw new RuntimeException(e);
+                }
             });
+
             senderThread.start();
         }
     }

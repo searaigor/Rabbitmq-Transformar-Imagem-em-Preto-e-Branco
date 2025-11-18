@@ -2,11 +2,13 @@ package org.example;
 
 import com.rabbitmq.client.*;
 
+import java.io.File;
+import java.io.FileOutputStream;
+
 public class ExchangeReceiver {
 
     private final static String EXCHANGE_NAME = "exchange_destino";
-    private final static String QUEUE_NAME = "fila_destino";
-    private final static String QUEUE_NAME2 = "fila_destino2";
+    private final static String[] QUEUES = {"fila_destino", "fila_destino2"};
 
     public static void main(String[] args) throws Exception {
 
@@ -14,26 +16,57 @@ public class ExchangeReceiver {
         factory.setHost("localhost");
 
         Connection connection = factory.newConnection();
-        Channel channel = connection.createChannel();
 
-        channel.exchangeDeclare(EXCHANGE_NAME, BuiltinExchangeType.FANOUT);
 
-        channel.queueDeclare(QUEUE_NAME, false, false, false, null);
+        try (Channel setupChannel = connection.createChannel()) {
+            setupChannel.exchangeDeclare(EXCHANGE_NAME, BuiltinExchangeType.FANOUT, false);
 
-        channel.queueBind(QUEUE_NAME, EXCHANGE_NAME, "");
+            for (String queue : QUEUES) {
+                setupChannel.queueDeclare(queue, true, false, false, null);
+                setupChannel.queueBind(queue, EXCHANGE_NAME, "");
+            }
+        }
 
-        channel.queueDeclare(QUEUE_NAME2, false, false, false, null);
+        for (int i = 0; i < QUEUES.length; i++) {
+            int threadId = i + 1;
+            String queueName = QUEUES[i];
 
-        channel.queueBind(QUEUE_NAME2, EXCHANGE_NAME, "");
+            Thread consumerThread = new Thread(() -> {
+                try {
+                    Channel channel = connection.createChannel();
+                    System.out.println("Thread consumidora da " + queueName + " aguardando mensagens...");
 
-        System.out.println("Consumidor da exchange aguardando mensagens...");
+                    DeliverCallback callback = (consumerTag, delivery) -> {
+                        salvarImagem(delivery.getBody(), threadId);
+                        channel.basicAck(delivery.getEnvelope().getDeliveryTag(), false);
+                    };
 
-        DeliverCallback deliverCallback = (consumerTag, delivery) -> {
-            String msg = new String(delivery.getBody(), "UTF-8");
-            System.out.println("Mensagem recebida da exchange: " + msg);
-        };
+                    channel.basicConsume(queueName, false, callback, consumerTag -> {});
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            });
 
-        channel.basicConsume(QUEUE_NAME, true, deliverCallback, consumerTag -> {});
-        channel.basicConsume(QUEUE_NAME2, true, deliverCallback, consumerTag -> {});
+            consumerThread.start();
+        }
+    }
+
+    private static void salvarImagem(byte[] dadosImagem, int threadId) {
+        try {
+            String caminhoDestino = "atividade-01-u1-rabbitmq-not-found-fc/src/imagensDestino";
+            File dir = new File(caminhoDestino);
+            if (!dir.exists()) dir.mkdirs();
+
+            String nomeArquivo = "imagem_thread" + threadId + "_" + System.currentTimeMillis() + "_" + System.nanoTime() + ".png";
+            String caminhoCompleto = caminhoDestino + "/" + nomeArquivo;
+
+            try (FileOutputStream fos = new FileOutputStream(caminhoCompleto)) {
+                fos.write(dadosImagem);
+            }
+
+            System.out.println("Thread " + threadId + " salvou imagem em: " + caminhoCompleto);
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 }
